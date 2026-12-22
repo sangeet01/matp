@@ -741,6 +741,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "mtp-tests"
+version = "0.1.0"
+dependencies = [
+ "mtp-core",
+ "serde_json",
+ "tokio",
+ "x25519-dalek",
+]
+
+[[package]]
 name = "mutate_once"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"

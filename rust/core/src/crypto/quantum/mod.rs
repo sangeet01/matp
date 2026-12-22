@@ -68,7 +68,7 @@ impl Quantum {
     pub fn kem_encapsulate(pk: &KemPublicKey) -> Result<(Vec<u8>, KemCiphertext), CryptoError> {
         let kem = Kem::new(KemAlgorithm::Kyber512).map_err(|_| CryptoError::KdfError)?;
         let public_key = kem.public_key_from_bytes(&pk.0).ok_or(CryptoError::KdfError)?;
-        let (shared_secret, ciphertext) = kem.encapsulate(&public_key).map_err(|_| CryptoError::KdfError)?;
+        let (ciphertext, shared_secret) = kem.encapsulate(&public_key).map_err(|_| CryptoError::KdfError)?;
         Ok((shared_secret.into_vec(), KemCiphertext(ciphertext.into_vec())))
     }
 

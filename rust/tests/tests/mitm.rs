@@ -56,10 +56,10 @@ fn test_flow_anomaly_detection() {
 
 #[tokio::test]
 async fn test_zkp_path_prover() {
-    let mut prover = ZKPathProver::new(b"test_secret".to_vec());
+    let mut prover = ZKPathProver::new(b"test_secret".to_vec()).expect("ZKPathProver::new failed");
     let peer_id = b"peer123";
 
-    let result = prover.verify_peer_path(peer_id).await;
+    let _result = prover.verify_peer_path(peer_id).await;
     // Note: Real ZK proof may pass or fail depending on cryptographic verification
     // The important thing is that it completes without panic
     let stats = prover.get_stats();

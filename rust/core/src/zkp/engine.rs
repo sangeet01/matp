@@ -17,6 +17,25 @@ impl InnocenceProofZKP {
     
     /// Generate ZK proof of innocence for cover data
     pub fn generate_proof(&self, cover_data: &ZkpTrafficPattern) -> Result<InnocenceProofData, String> {
+        // Validate that the traffic pattern conforms to cover-traffic bounds
+        if cover_data.request_sizes.is_empty()
+            || cover_data.timing_intervals.is_empty()
+            || cover_data.content_types.is_empty()
+        {
+            return Err("Traffic pattern fields must be non-empty".to_string());
+        }
+        if cover_data.request_sizes.iter().any(|&s| s == 0 || s > 65_536) {
+            return Err("Request size out of cover-traffic profile".to_string());
+        }
+        let avg_interval: u64 = cover_data.timing_intervals.iter().map(|&t| t as u64).sum::<u64>()
+            / cover_data.timing_intervals.len() as u64;
+        if avg_interval < 20 {
+            return Err("Timing intervals too bursty for cover-traffic profile".to_string());
+        }
+        if cover_data.content_types.iter().any(|ct| ct == "application/octet-stream") {
+            return Err("Raw binary content-type rejected by cover-traffic profile".to_string());
+        }
+
         // Generate secret for this proof
         let (secret, public_key) = self.sigma.generate_keypair();
         

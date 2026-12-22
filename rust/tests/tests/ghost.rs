@@ -22,6 +22,7 @@ fn create_test_packet() -> MtpPacket {
             classical: [[0u8; 32], [1u8; 32], [2u8; 32]],
             quantum_seed: [42u8; 32],
         }),
+        zkp_recovery_proof: None,
     }
 }
 

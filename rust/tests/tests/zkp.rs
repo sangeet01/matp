@@ -31,9 +31,8 @@ fn test_suspicious_traffic_rejected() {
         ],
     };
     
-    // This test now just generates proof - no rejection logic in current impl
     let proof = generate_innocence_proof(&traffic);
-    assert!(proof.is_ok());
+    assert!(proof.is_err());
 }
 
 #[test]

@@ -97,28 +97,23 @@ impl MatryoshkaRatchet {
         let kdf_salt_suffix: &[u8] = if decoy_mode { b"-decoy" } else { b"" };
         let dh_key_pair = StaticSecret::random_from_rng(OsRng);
 
-        let (root_key, sending_chain_key, receiving_chain_key) = if is_initiator {
-            // Initiator performs a DH exchange immediately to create the first root key.
-            let dh_output = dh_key_pair.diffie_hellman(&remote_dh_public_key);
-            let info = [b"mtp-dh-init", kdf_salt_suffix].concat();
+        let (root_key, sending_chain_key, receiving_chain_key) = {
+            // Both initiator and responder derive the same initial root key from
+            // the pre-shared secret and the agreed remote DH public key, then
+            // assign opposite chain directions (Alice's send == Bob's recv).
+            let info = [b"mtp-init", kdf_salt_suffix].concat();
             let mut root_key_bytes = [0u8; 32];
-            Hkdf::<Sha256>::new(Some(initial_shared_secret), dh_output.as_bytes())
+            Hkdf::<Sha256>::new(Some(initial_shared_secret), remote_dh_public_key.as_bytes())
                 .expand(&info, &mut root_key_bytes)
                 .map_err(|_| RatchetError::Crypto(CryptoError::KdfError))?;
             let root_key = RootKey(root_key_bytes);
 
-            let (send_ck, recv_ck) = classical::kdf_root(&root_key, kdf_salt_suffix)?;
-            (root_key, Some(send_ck), Some(recv_ck))
-        } else {
-            // Receiver uses the initial secret directly and waits for Alice's first message.
-            let info = [b"mtp-receiver-init", kdf_salt_suffix].concat();
-            let mut root_key_bytes = [0u8; 32];
-            Hkdf::<Sha256>::new(Some(initial_shared_secret), initial_shared_secret)
-                .expand(&info, &mut root_key_bytes)
-                .map_err(|_| RatchetError::Crypto(CryptoError::KdfError))?;
-            let root_key = RootKey(root_key_bytes);
-            // Chain keys will be initialized on the first received message.
-            (root_key, None, None)
+            let (chain_a, chain_b) = classical::kdf_root(&root_key, kdf_salt_suffix)?;
+            if is_initiator {
+                (root_key, Some(chain_a), Some(chain_b))
+            } else {
+                (root_key, Some(chain_b), Some(chain_a))
+            }
         };
 
         Ok(Self {
@@ -447,9 +442,16 @@ impl MatryoshkaRatchet {
         let r_affine = r_point.to_affine();
         let r_bytes = r_affine.to_encoded_point(false);
         
-        // Generate challenge c
-        let mut c_bytes = [0u8; 32];
-        rand::thread_rng().fill_bytes(&mut c_bytes);
+        // Compute public key Y = x*G and Fiat-Shamir challenge c = H(R || Y || conn_id)
+        let y_point = ProjectivePoint::GENERATOR * x_scalar;
+        let y_bytes = y_point.to_affine().to_encoded_point(false);
+        let mut c_hasher = Sha256::new();
+        c_hasher.update(b"mtp-recovery-zkp-v1");
+        c_hasher.update(&r_bytes.as_bytes()[1..]);
+        c_hasher.update(&y_bytes.as_bytes()[1..]);
+        c_hasher.update(conn_id.as_bytes());
+        let mut c_bytes: [u8; 32] = c_hasher.finalize().into();
+        c_bytes[0] &= 0x7f; // Ensure c < secp256k1 order N
         let fb = FieldBytes::from(c_bytes);
         let c_scalar = Scalar::from(ScalarPrimitive::from_bytes(&fb).into_option()?);
         
@@ -517,6 +519,19 @@ impl MatryoshkaRatchet {
             None => return false,
         };
         
+        // Verify Fiat-Shamir transcript binding: c == H(R || Y || conn_id)
+        let y_bytes = y_point.to_affine().to_encoded_point(false);
+        let mut c_hasher = Sha256::new();
+        c_hasher.update(b"mtp-recovery-zkp-v1");
+        c_hasher.update(&proof.r);
+        c_hasher.update(&y_bytes.as_bytes()[1..]);
+        c_hasher.update(proof.conn_id.as_bytes());
+        let mut expected_c: [u8; 32] = c_hasher.finalize().into();
+        expected_c[0] &= 0x7f;
+        if proof.c.as_slice() != expected_c.as_slice() {
+            return false;
+        }
+
         // Verify Schnorr equation: s*G == R + c*Y
         let s_g = ProjectivePoint::GENERATOR * s_scalar;
         let c_y = y_point * c_scalar;

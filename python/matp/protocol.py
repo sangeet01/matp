@@ -25,7 +25,7 @@ import secrets
 class MatryoshkaProtocol:
     """Production-grade Matryoshka Protocol."""
     
-    def __init__(self, key=None):
+    def __init__(self, key=None, is_initiator=True):
         """
         Initialize with 32-byte key.
         If no key provided, generates random key.
@@ -47,8 +47,15 @@ class MatryoshkaProtocol:
         
         self.cipher = AESGCM(self.key)
         self.message_counter = 0
-        self.send_chain_key = self._derive_chain_key(b"send")
-        self.recv_chain_key = self._derive_chain_key(b"recv")
+        self.is_initiator = is_initiator
+        chain_a = self._derive_chain_key(b"initiator-to-responder")
+        chain_b = self._derive_chain_key(b"responder-to-initiator")
+        if is_initiator:
+            self.send_chain_key = chain_a
+            self.recv_chain_key = chain_b
+        else:
+            self.send_chain_key = chain_b
+            self.recv_chain_key = chain_a
     
     def _derive_chain_key(self, purpose):
         """Derive chain key for ratcheting."""

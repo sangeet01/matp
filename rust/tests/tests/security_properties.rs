@@ -38,19 +38,19 @@ fn test_stale_ratchet_state_cannot_decrypt_captured_traffic() {
 
     // Traffic captured by an observer:
     let c1 = alice.encrypt(b"captured message 1").expect("encrypt");
-    let _c2 = alice.encrypt(b"captured message 2").expect("encrypt");
+    let c2 = alice.encrypt(b"captured message 2").expect("encrypt");
 
-    // An attacker holding the same root key but a DIFFERENT ratchet
-    // position (they joined late / replayed / desynced) cannot decrypt
-    // the earlier message.
+    // An attacker holding the same root key at a DIFFERENT recv ratchet
+    // position (e.g., missed message 1) cannot decrypt message 2.
     let mut attacker = MatryoshkaProtocol::new(Some(KEY));
-    let _ = attacker.encrypt(b"attacker advances its send ratchet").unwrap();
-    assert!(attacker.decrypt(&c1).is_err(),
+    assert!(attacker.decrypt(&c2).is_err(),
         "out-of-sync ratchet state must not decrypt captured traffic");
 
-    // The in-sync peer still can.
+    // The in-sync peer decrypts c1, advancing its recv ratchet; replaying c1 fails.
     let mut bob = MatryoshkaProtocol::new(Some(KEY));
     assert_eq!(bob.decrypt(&c1).expect("in-sync decrypt"), b"captured message 1".to_vec());
+    assert!(bob.decrypt(&c1).is_err(),
+        "advanced recv ratchet must not re-decrypt earlier traffic");
 }
 
 #[test]
