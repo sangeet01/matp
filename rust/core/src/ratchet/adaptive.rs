@@ -386,7 +386,13 @@ impl AdaptiveRatchet {
                 QuantumTrigger::PeerRequest => "PeerRequest",
                 QuantumTrigger::NetworkAnomaly => "NetworkAnomaly",
             });
-            self.is_quantum_mode = true;
+            // NOTE: only commit to quantum mode once the ratchet is actually
+            // constructed. QuantumRatchet::new as an INITIATOR requires the
+            // peer's KEM public key; that key-exchange handshake is not yet
+            // implemented, so the call below currently always fails and we
+            // stay on the classical ratchet (previously this left
+            // is_quantum_mode = true with quantum_ratchet = None, and the
+            // next encrypt/decrypt panicked on unwrap()).
             
             // Derive quantum root from classical state
             let quantum_root_bytes = {
@@ -401,15 +407,28 @@ impl AdaptiveRatchet {
             // Initialize quantum ratchet with ZKP prover
             let zkp_prover = self.classical_ratchet.get_zkp_prover().clone();
             match QuantumRatchet::new(&quantum_root_bytes, None, true, false, zkp_prover) {
-                Ok(qr) => self.quantum_ratchet = Some(qr),
-                Err(e) => println!("[ADAPTIVE] Failed to initialize quantum ratchet: {:?}", e),
+                Ok(qr) => {
+                    self.quantum_ratchet = Some(qr);
+                    self.is_quantum_mode = true;
+                }
+                Err(e) => println!(
+                    "[ADAPTIVE] Failed to initialize quantum ratchet ({:?}); staying on classical ratchet",
+                    e
+                ),
             }
         }
     }
 
     pub fn ratchet_encrypt(&mut self, plaintext: &[u8]) -> Result<MtpPacket, RatchetError> {
         if self.is_quantum_mode {
-            self.quantum_ratchet.as_mut().unwrap().ratchet_encrypt(plaintext)
+            self.quantum_ratchet
+                .as_mut()
+                .ok_or_else(|| {
+                    RatchetError::StateError(
+                        "Quantum mode active but quantum ratchet is not initialized".to_string(),
+                    )
+                })?
+                .ratchet_encrypt(plaintext)
         } else {
             self.classical_ratchet.ratchet_encrypt(plaintext)
         }
@@ -419,7 +438,14 @@ impl AdaptiveRatchet {
         if self.is_quantum_mode {
             // A real implementation would need to check if the packet is classical or quantum
             // and route accordingly, to handle the transition period.
-            self.quantum_ratchet.as_mut().unwrap().ratchet_decrypt(packet)
+            self.quantum_ratchet
+                .as_mut()
+                .ok_or_else(|| {
+                    RatchetError::StateError(
+                        "Quantum mode active but quantum ratchet is not initialized".to_string(),
+                    )
+                })?
+                .ratchet_decrypt(packet)
         } else {
             self.classical_ratchet.ratchet_decrypt(packet)
         }
