@@ -50,6 +50,10 @@ pub struct QuantumRatchet {
     
     decoy_mode: bool,
     kdf_salt_suffix: &'static [u8],
+
+    // Recovery bundles are OFF by default (forward secrecy); see
+    // enable_recovery_bundles() below.
+    include_recovery_bundles: bool,
 }
 
 impl QuantumRatchet {
@@ -100,12 +104,19 @@ impl QuantumRatchet {
             msg_num_recv: 0,
             skipped_message_keys: HashMap::new(),
             fractal_recovery_bundles: Vec::new(),
+            include_recovery_bundles: false,
             zkp_prover,
             decoy_mode,
             kdf_salt_suffix,
         })
     }
     
+    /// Opt in/out of transmitting fractal recovery bundles (see the
+    /// forward-secrecy note on MatryoshkaRatchet::enable_recovery_bundles).
+    pub fn enable_recovery_bundles(&mut self, enabled: bool) {
+        self.include_recovery_bundles = enabled;
+    }
+
     pub fn ratchet_encrypt(&mut self, plaintext: &[u8]) -> Result<MtpPacket, RatchetError> {
         let sending_ck = self.sending_chain_key.as_mut()
             .ok_or_else(|| RatchetError::StateError("Sending chain not initialized".to_string()))?;
@@ -114,8 +125,13 @@ impl QuantumRatchet {
         let (message_key, next_sending_ck) = classical::kdf_chain(sending_ck, self.kdf_salt_suffix)?;
         *sending_ck = next_sending_ck;
         
-        // Generate fractal bundle
-        let fractal_bundle = Fractal::generate_future_bundle(&next_sending_ck, self.kdf_salt_suffix)?;
+        // Generate fractal bundle — OPT-IN ONLY (forward secrecy; see
+        // enable_recovery_bundles).
+        let fractal_bundle = if self.include_recovery_bundles {
+            Some(Fractal::generate_future_bundle(&next_sending_ck, self.kdf_salt_suffix)?)
+        } else {
+            None
+        };
         
         // Encrypt
         let ciphertext = classical::encrypt(&message_key, plaintext, &[])?;
@@ -162,10 +178,12 @@ impl QuantumRatchet {
         
         match result {
             Ok(plaintext) => {
-                // Store fractal bundle
-                self.fractal_recovery_bundles.push(packet.fractal_bundle.clone());
-                if self.fractal_recovery_bundles.len() > 5 {
-                    self.fractal_recovery_bundles.remove(0);
+                // Store fractal bundle if the sender opted in
+                if let Some(bundle) = &packet.fractal_bundle {
+                    self.fractal_recovery_bundles.push(bundle.clone());
+                    if self.fractal_recovery_bundles.len() > 5 {
+                        self.fractal_recovery_bundles.remove(0);
+                    }
                 }
                 Ok(plaintext)
             },
@@ -416,6 +434,14 @@ impl AdaptiveRatchet {
                     e
                 ),
             }
+        }
+    }
+
+    /// Opt in/out of fractal recovery bundles on the active ratchet(s).
+    pub fn enable_recovery_bundles(&mut self, enabled: bool) {
+        self.classical_ratchet.enable_recovery_bundles(enabled);
+        if let Some(qr) = self.quantum_ratchet.as_mut() {
+            qr.enable_recovery_bundles(enabled);
         }
     }
 

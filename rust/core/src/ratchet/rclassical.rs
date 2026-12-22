@@ -72,6 +72,10 @@ pub struct MatryoshkaRatchet {
     // ZKP prover for session recovery
     zkp_prover: Option<ZKPathProver>,
 
+    // Recovery bundles are OFF by default: they carry future chain-key
+    // material and must not be transmitted in cleartext unilaterally.
+    include_recovery_bundles: bool,
+
     // Deniability Layer State
     decoy_mode: bool,
     kdf_salt_suffix: &'static [u8],
@@ -127,6 +131,7 @@ impl MatryoshkaRatchet {
             msg_num_recv: 0,
             skipped_message_keys: HashMap::new(),
             fractal_recovery_bundles: Vec::new(),
+            include_recovery_bundles: false,
             zkp_prover,
             decoy_mode,
             kdf_salt_suffix,
@@ -145,9 +150,16 @@ impl MatryoshkaRatchet {
             classical::kdf_chain(sending_ck, self.kdf_salt_suffix)?;
         *sending_ck = next_sending_ck;
 
-        // 2. Generate fractal bundle for the *next* state
-        let fractal_bundle =
-            Fractal::generate_future_bundle(&next_sending_ck, self.kdf_salt_suffix)?;
+        // 2. Generate fractal bundle for the *next* state — OPT-IN ONLY.
+        // The bundle is derived from future chain keys; attaching it to a
+        // packet in cleartext would leak post-compromise recovery material
+        // to passive observers (forward-secrecy break). Keep it off unless
+        // the user explicitly traded that off for recovery availability.
+        let fractal_bundle = if self.include_recovery_bundles {
+            Some(Fractal::generate_future_bundle(&next_sending_ck, self.kdf_salt_suffix)?)
+        } else {
+            None
+        };
 
         // 3. Encrypt the plaintext
         // In a real implementation, the header would be the associated data.
@@ -188,6 +200,16 @@ impl MatryoshkaRatchet {
         })
     }
 
+    /// Opt in/out of transmitting fractal recovery bundles.
+    ///
+    /// Enabling this trades forward secrecy for recovery availability:
+    /// every packet will then carry key material derived from the sender's
+    /// future chain keys IN THE CLEAR. Both parties must enable it for the
+    /// recovery path to be usable.
+    pub fn enable_recovery_bundles(&mut self, enabled: bool) {
+        self.include_recovery_bundles = enabled;
+    }
+
     /// Decrypts a received message, advancing the ratchet state.
     pub fn ratchet_decrypt(&mut self, packet: &MtpPacket) -> Result<Vec<u8>, RatchetError> {
         if packet.header.decoy_flag != self.decoy_mode {
@@ -209,9 +231,11 @@ impl MatryoshkaRatchet {
                 );
                 match result {
                     Ok(plaintext) => {
-                        self.fractal_recovery_bundles.push(packet.fractal_bundle.clone());
-                        if self.fractal_recovery_bundles.len() > 5 {
-                            self.fractal_recovery_bundles.remove(0);
+                        if let Some(bundle) = &packet.fractal_bundle {
+                            self.fractal_recovery_bundles.push(bundle.clone());
+                            if self.fractal_recovery_bundles.len() > 5 {
+                                self.fractal_recovery_bundles.remove(0);
+                            }
                         }
                         Ok(plaintext)
                     },

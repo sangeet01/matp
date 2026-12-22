@@ -37,8 +37,14 @@ pub struct MtpPacket {
     pub header: MessageHeader,
     /// The AEAD-encrypted ciphertext (nonce is prepended).
     pub ciphertext: Vec<u8>,
-    /// The PQ-Optimized Fractal Bundle for future recovery.
-    pub fractal_bundle: PQFractalBundle,
+    /// Optional PQ-Optimized Fractal Bundle for future recovery.
+    ///
+    /// SECURITY: the bundle carries key material derived from the sender's
+    /// future chain keys. Sending it in cleartext breaks forward secrecy, so
+    /// it is DISABLED by default (None) and only attached when both parties
+    /// explicitly opt in via `enable_recovery_bundles(true)`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fractal_bundle: Option<PQFractalBundle>,
     /// Optional ZKP proof for session recovery (MITM protection)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub zkp_recovery_proof: Option<ZkpRecoveryProof>,
