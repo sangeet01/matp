@@ -18,10 +18,10 @@ fn create_test_packet() -> MtpPacket {
             zkp_innocence: None,
         },
         ciphertext: vec![1, 2, 3, 4, 5],
-        fractal_bundle: PQFractalBundle {
+        fractal_bundle: Some(PQFractalBundle {
             classical: [[0u8; 32], [1u8; 32], [2u8; 32]],
             quantum_seed: [42u8; 32],
-        },
+        }),
     }
 }
 

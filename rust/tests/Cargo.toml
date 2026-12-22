@@ -1,0 +1,15 @@
+[package]
+name = "mtp-tests"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Integration and security-property tests for the Matryoshka Protocol (MTP)"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+mtp-core = { path = "../core" }
+x25519-dalek = "2.0.1"
+tokio = { version = "1.35", features = ["sync", "rt-multi-thread", "macros", "time"] }
+serde_json = "1.0"

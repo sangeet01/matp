@@ -2,6 +2,7 @@
 
 members = [
     "core",
+    "tests",
 ]
 
 resolver = "2"
