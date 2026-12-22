@@ -1,7 +1,7 @@
 
 # 🪆 Matryoshka Protocol
 
-**An invisible secure messaging protocol achieving Shannon's Trident**
+**A steganographic secure-messaging prototype pursuing Shannon's three pillars** (secrecy, integrity, cover)
 
 [![Python 3.8+](https://img.shields.io/badge/python-3.8+-blue.svg)](https://www.python.org/downloads/)
 [![PyPI](https://img.shields.io/badge/pypi-matp-blue.svg)](https://pypi.org/project/matp/)
@@ -10,45 +10,51 @@
 [![Security](https://img.shields.io/badge/security-quantum%20resistant-red.svg)](docs/security.md)
 
 
-## 🎯 Shannon's Trident Achieved
+## 🎯 What this actually is
 
-The Matryoshka Protocol is the first implementation to simultaneously achieve all three pillars of Claude Shannon's cryptographic theory:
+An experimental protocol exploring all three of Shannon's pillars in one stack:
 
-1. **Secrecy** (Confidentiality) → Fractal + Double Ratchet + Post-Quantum 
-2. **Authentication** (Integrity) → ZKP proofs + Schnorr signatures   
-3. **Steganography** (Invisibility) → Ghost Protocol, ε→0 detection 
+1. **Secrecy** (Confidentiality) → ratcheted AES-256-GCM + optional Kyber512 KEM
+2. **Authentication** (Integrity) → AEAD tags + Schnorr sigma proofs on secp256k1
+3. **Steganography** (Cover) → payloads base64-embedded in JSON/EXIF covers
 
-**Performance**: ~25ms per message (Rust) | ~50ms (Python)
+**Status**: research prototype. No formal proofs exist for the protocol as a
+whole; see *Honest limitations* below for what is and is not achieved.
 
 
 ## 🚀 Characteristic Features
 
-### 👻 **Ghost Layer** - Perfect Invisibility
-- Messages hidden in normal web traffic (JSON APIs, HTTP headers, EXIF metadata)
-- **Mathematically proven** indistinguishable from regular browsing (ε-steganographic)
-- Defeats all known traffic analysis techniques including DPI and timing attacks
+### 👻 **Ghost Layer** - Steganographic Covers
+- Messages hidden in normal-looking web traffic (JSON APIs, HTTP headers, EXIF metadata)
+- The payload is base64-embedded inside a plausible cover object
+- **Honest limitation**: there is no statistical mimicry or adaptive engine —
+  a motivated observer inspecting the cover can detect and extract the payload.
+  This is cover *formatting*, not proven ε-steganography.
 
-### 🪆 **Fractal Group Ratchet** - O(1) Group Encryption
-- **Novel algorithm**: O(1) decryption complexity regardless of group size
-- Matryoshka: Single decrypt operation for any group size
-- **50,000 messages/sec throughput** with forward secrecy
+### 🪆 **Group Messaging** - Symmetric Broadcast Keys
+- One shared group key + counter HKDF → a single decrypt per message
+- **Honest limitation**: this is a broadcast group key, not a sender-authenticated
+  group ratchet — any member can impersonate any other member, and there is no
+  revocation. "O(1)" here reflects the symmetric design, not a novel proof.
 
-### 🛡️ **ZKP Session Recovery** - Self-Healing Security
-- Schnorr-based zero-knowledge proofs on secp256k1
-- Automatic recovery from message loss, network failures, device compromise
-- **Heals within 3 message exchanges** with cryptographic MITM detection
+### 🛡️ **ZKP Session Recovery** - Schnorr Proofs on secp256k1
+- Fiat-Shamir Schnorr sigma proofs bound to the cover-traffic pattern
+- Fractal recovery bundles can re-sync a desynchronized peer (opt-in)
+- **Honest limitation**: the recovery proof is not transcript-bound (replayable),
+  and the "MITM detection" path in the current tests is self-play (all values are
+  generated locally). Session establishment itself has no identity keys, so a
+  true MITM during setup is NOT prevented.
 
-### ⚛️ **Post-Quantum Ready** - Future-Proof Defense
-- Hybrid cryptography: X25519 + Kyber-1024 KEM
-- Quantum decoys waste attacker resources on fake ciphertexts
-- Optional Dilithium signatures for quantum-resistant authentication
-- **Quantum-resistant** without performance penalty
+### ⚛️ **Post-Quantum Primitives** - Kyber512 + Dilithium2
+- liboqs-backed KEM/signatures (Kyber512, Dilithium2) via the `oqs` crate
+- Quantum decoys add fake ciphertext streams
+- **Honest limitation**: adaptive quantum mode requires a remote KEM public key
+  whose distribution is not yet implemented; the PQ hybrid path is not complete.
 
-### 🌐 **Decentralized P2P** - No Servers
-- Pure peer-to-peer architecture via distributed hash tables
-- **k-anonymity** protection in peer discovery
-- No central points of failure, surveillance, or metadata collection
-- Dead drops for asynchronous messaging
+### 🌐 **P2P Layer** - Simulated DHT
+- Dead drops for asynchronous messaging, k-anonymity in peer discovery
+- **Honest limitation**: the DHT is an in-memory HashMap simulation — there is
+  no networking code in this repository.
 
 ## 📦 Installation
 
@@ -73,42 +79,26 @@ mtp-core = "0.1"
 ### Python
 
 ```python
-from matryoshka import MatryoshkaSession
-from cryptography.hazmat.primitives.asymmetric import x25519
+# NOTE: the module is `matp` (not `matryoshka`) and sessions start from a
+# PRE-SHARED KEY — there is no X3DH / asynchronous handshake in this
+# implementation, and no identity keys.
+from matp import MatryoshkaProtocol
 
-# Create sessions for Alice and Bob
-alice = MatryoshkaSession()
-bob = MatryoshkaSession()
+# Both parties derive from the same shared secret
+alice = MatryoshkaProtocol(key="shared-secret")
+bob = MatryoshkaProtocol(key="shared-secret")
 
-# Perform secure handshake
-alice_prekey = x25519.X25519PrivateKey.generate()
-bob_prekey = x25519.X25519PrivateKey.generate()
-
-alice_ephemeral = alice.initiate_handshake(bob.identity_public, bob_prekey.public_key())
-bob.complete_handshake(alice.identity_public, alice_ephemeral, bob_prekey)
-
-# Send invisible message
-message = "This message is completely invisible!"
+# Send a message with a steganographic JSON cover
 ghost_msg = alice.send_message(
-    message,
-    use_steganography=True,      # Hide in web traffic
-    include_quantum_decoys=True, # Quantum protection
-    generate_innocence_proof=True # ZK proof of innocence
+    "This message is inside a cover object",
+    use_steganography=True,       # base64 payload inside a JSON API response
+    include_quantum_decoys=False, # optional fake ciphertext streams
+    generate_innocence_proof=False,
 )
-
-# What an observer sees: normal JSON API response
-print("Observer sees:", ghost_msg.cover_data.decode()[:100], "...")
-# Output: {"status":"success","data":{"items":[{"id":1,"name":"item1"...
 
 # Receive and decrypt
 received = bob.receive_message(ghost_msg)
 print("Received:", received)
-# Output: This message is completely invisible!
-
-# Verify mathematical proof of innocence
-is_innocent = bob.verify_innocence(ghost_msg.innocence_proof)
-print("Traffic appears innocent:", is_innocent)
-# Output: True
 ```
 
 ### Rust
@@ -134,37 +124,29 @@ println!("Received: {}", String::from_utf8_lossy(&plaintext));
 
 ## 🔒 Security Properties
 
-All properties are **cryptographically proven** with mathematical reductions:
+What the implemented primitives give you, and what they do not:
 
-| Property | Status | Description |
-|----------|--------|-------------|
-| **Confidentiality** | ✅ **IND-CCA2 Secure** | Messages computationally indistinguishable from random |
-| **Forward Secrecy** | ✅ **Perfect** | Past messages secure even after key compromise |
-| **Post-Compromise Security** | ✅ **3-Step Recovery** | Automatic healing with ZKP verification |
-| **Traffic Analysis Resistance** | ✅ **ε-Steganographic** | Communication statistically indistinguishable from web browsing |
-| **Plausible Deniability** | ✅ **Perfect** | Zero-knowledge proof you were "just browsing" |
-| **Quantum Resistance** | ✅ **Hybrid Ready** | Kyber-1024 + Dilithium integration |
-| **MITM Detection** | ✅ **Schnorr ZKP** | Cryptographic proof during session recovery |
-| **Group Scalability** | ✅ **O(1) Complexity** | Constant-time decryption for any group size |
+| Property | Status | Reality |
+|----------|--------|---------|
+| **Confidentiality** | ✅ AEAD | AES-256-GCM per message with ratcheted message keys (IND-CCA2 as a primitive) |
+| **Forward Secrecy** | ✅ by default | Per-message key ratcheting; cleartext recovery bundles are now opt-in (they leak future key material) |
+| **Post-Compromise Security** | ⚠️ partial | Fractal recovery bundles can re-sync a peer, but the recovery proof is not transcript-bound (replayable) |
+| **Covertness** | ⚠️ weak | Base64 payload inside a JSON/EXIF cover; detectable by inspection — no statistical mimicry |
+| **Authentication** | ⚠️ partial | AEAD tags only; no identity keys, no signatures in the session path → MITM at setup is possible |
+| **Quantum Primitives** | ✅ available | Kyber512 KEM + Dilithium2 (liboqs); hybrid session flow incomplete |
+| **Group Messaging** | ⚠️ symmetric | Shared broadcast key: O(1) but no sender authentication or revocation |
 
 ## 📊 Performance
 
-### Matryoshka vs Signal
+**Honest note**: the earlier "2-4x faster than Signal" table came from a
+benchmark that measured `thread::sleep()` placeholders — it measured nothing
+and has been removed. This repository contains no Signal implementation and
+makes no cross-protocol performance claims.
 
-| Metric | Signal | Matryoshka | Improvement |
-|--------|--------|------------|-------------|
-| **1-to-1 Message** | ~50-100ms | ~25ms (Rust) | **2-4x faster** |
-| **Group Message (100 users)** | O(n) = 100 ops | O(1) = 1 op | **100x faster** |
-| **Session Recovery** | Full re-handshake | 3-message heal | **10x faster** |
-| **Traffic Analysis** | Detectable | ε→0 invisible | **∞ better** |
-| **Bandwidth Overhead** | Minimal | +15-30% | Steganography cost |
-
-### Rust Performance
-- **Encryption**: ~15-20ms per message
-- **Steganography**: ~5-10ms embedding overhead
-- **ZKP Generation**: ~0.1-0.3ms (Schnorr on secp256k1)
-- **MITM Detection**: <10ms
-- **Group Decrypt**: O(1) regardless of size
+What exists: `rust/tests/tests/mtp_microbench.rs` measures MTP's own
+encrypt/decrypt roundtrip and ghost send/receive with real workloads
+(runs as part of `cargo test`). Treat those numbers as machine-specific
+microbenchmarks, not protocol comparisons.
 
 ## 🎭 Advanced Usage
 
@@ -241,17 +223,19 @@ pytest tests/test_zkp_recovery.py -v
 ### Rust
 
 ```bash
+# full workspace (core + integration test crate)
+cd rust
+cargo test --workspace
 
-cd rust/core
-cargo test --verbose --all-features
-
-# Run examples
+# examples
 cargo run --example demo_zkp
 cargo run --example demo_complete
-
 ```
 
-**Test Coverage**: 55/55 tests passing (100%)
+**Test Coverage**: the root-level suite was theater (mock crypto, fake
+benchmarks, phantom modules — it could not even compile). It has been replaced
+by `rust/tests/` (workspace member `mtp-tests`) with real-API tests; run it
+and count for yourself.
 
 ## 🔬 Technical Details
 
@@ -270,44 +254,38 @@ cargo run --example demo_complete
                          │
 ┌─────────────────────────────────────────────────────┐
 │            Double Ratchet Core                      │
-│  X3DH Handshake | ChaCha20-Poly1305 | HKDF          │
+│  Pre-shared secret init | AES-256-GCM | HKDF        │
 └─────────────────────────────────────────────────────┘
                          │
 ┌─────────────────────────────────────────────────────┐
 │         Post-Quantum Layer                          │
-│  Kyber-1024 KEM | Dilithium Signatures              │
+│  Kyber512 KEM | Dilithium2 Signatures               │
 └─────────────────────────────────────────────────────┘
 
 ```
 
-### Cryptographic Primitives
-- **Key Exchange**: X3DH + optional Kyber-1024
-- **Ratcheting**: Double Ratchet + Fractal extensions
-- **Encryption**: ChaCha20-Poly1305 AEAD
-- **Signatures**: Ed25519 + Dilithium
+### Cryptographic Primitives (as actually implemented)
+- **Session Init**: pre-shared secret + X25519 (NO X3DH, no identity keys)
+- **Ratcheting**: symmetric chain ratchet + fractal recovery extensions
+- **Encryption**: AES-256-GCM AEAD
+- **Signatures**: Dilithium2 (liboqs) in the PQ module; sessions do not sign
 - **Key Derivation**: HKDF-SHA256
-- **ZKP**: Schnorr signatures on secp256k1
-- **Steganography**: Adaptive (JSON/HTTP/EXIF)
+- **ZKP**: Fiat-Shamir Schnorr on secp256k1 (k256)
+- **Steganography**: base64 payload in JSON / HTTP-header / EXIF covers
 
-### Novel Contributions
-1. **Fractal Group Ratchet**: First O(1) group encryption with forward secrecy
-2. **ZKP Session Recovery**: Schnorr proofs prevent MITM during self-healing
-3. **Adaptive Steganography**: Context-aware cover traffic selection
-4. **Quantum Decoys**: Economic defense against quantum attacks
+### Design Explorations (not claimed as proven "firsts")
+1. **Fractal recovery bundles**: opt-in resync material for desynchronized peers
+2. **ZKP session recovery**: Schnorr proofs attached to recovery (not yet transcript-bound)
+3. **Multi-format covers**: JSON / HTTP-header / EXIF cover strategies
+4. **Quantum decoys**: fake ciphertext streams to tax attacker resources
 
 ## 🌟 Why Matryoshka?
 
-| Feature | Signal | Matryoshka |
-|---------|--------|------------|
-| **Invisibility** | ❌ Detectable encrypted traffic | ✅ ε-steganographic (mathematically invisible) |
-| **Group Efficiency** | ❌ O(n) pairwise encryption | ✅ O(1) Fractal Group Ratchet |
-| **Session Recovery** | ❌ Delete + re-handshake | ✅ Self-healing with ZKP verification |
-| **Architecture** | ❌ Centralized servers | ✅ Decentralized P2P |
-| **Quantum Resistance** | ⚠️ Planned | ✅ Hybrid ready (Kyber + Dilithium) |
-| **Plausible Deniability** | ❌ None | ✅ Zero-knowledge proofs |
-| **Performance** | ~50-100ms | ~25ms (Rust) |
-
-**Matryoshka = Signal + Invisibility + O(1) Groups + Self-Healing + P2P**
+Removed: the previous table compared this prototype favorably to Signal on
+every axis using unmeasured numbers. Signal is a formally-analyzed,
+battle-tested protocol with an asynchronous handshake, sender-authenticated
+groups, and a proven ratchet; this repository is an experimental exploration
+of steganographic covers and ratchet designs. It is not a Signal replacement.
 
 ## 🤝 Contributing
 
@@ -342,7 +320,10 @@ Apache License 2.0 - see [LICENSE](LICENSE) file for details.
 
 ## ⚠️ Disclaimer
 
-This is experimental software under active development. While the cryptographic design has been formally analyzed and all tests pass, the implementation should be thoroughly audited before production use. NIST validation pending.
+This is experimental software under active development. **The cryptographic
+design has NOT been formally analyzed or proven** — no security proofs exist
+for the protocol as a whole. Do not use this for anything sensitive. An
+independent professional audit is required before any production use.
 
 ## 📚 Citation
 
