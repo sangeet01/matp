@@ -59,8 +59,16 @@ async fn test_zkp_path_performance() {
     let elapsed = start.elapsed();
 
     assert!(result);
-    // Should complete in under 2ms (including 0.1ms simulated network delay)
-    assert!(elapsed.as_millis() < 2);
+    // Budget: 2ms in release builds (including the 0.1ms simulated network
+    // delay). Debug builds run the secp256k1 arithmetic 10-50x slower and
+    // CI machines vary, so give the wall-clock assertion slack there.
+    let budget_ms = if cfg!(debug_assertions) { 50 } else { 2 };
+    assert!(
+        elapsed.as_millis() < budget_ms,
+        "verify_peer_path took {:?} (budget {}ms)",
+        elapsed,
+        budget_ms
+    );
 }
 
 #[tokio::test]
