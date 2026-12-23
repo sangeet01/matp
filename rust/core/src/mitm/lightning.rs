@@ -408,10 +408,16 @@ mod tests {
 
         let result = lightning.connect_secure_fast("peer1".to_string()).await;
         
-        // Should be under 5ms (target is 1-2ms, but allow margin): conditional 
-        // assert!(result.detection_time_ms < 5.0);
-        let max_time = if cfg!(debug_assertions) { 10.0 } else { 5.0 };
-        assert!(result.detection_time_ms < max_time);
+        // Budget: 5ms in release builds (target is 1-2ms). Debug builds run
+        // the secp256k1 ZKP arithmetic 10-50x slower and CI machines vary,
+        // so give the wall-clock assertion the same slack as zkp_path.
+        let max_time = if cfg!(debug_assertions) { 50.0 } else { 5.0 };
+        assert!(
+            result.detection_time_ms < max_time,
+            "detection took {}ms (budget {}ms)",
+            result.detection_time_ms,
+            max_time
+        );
 
     }
 
